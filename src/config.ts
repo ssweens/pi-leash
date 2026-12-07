@@ -398,24 +398,34 @@ export function clearConfigCache(): void {
 }
 
 /**
+ * The config file's JSON as written, for a scoped save. Missing: empty. A file that exists but is not a JSON
+ * object throws, so a save never replaces settings it could not read.
+ */
+function readConfigForWrite(configPath: string): Record<string, unknown> {
+  if (!existsSync(configPath)) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(configPath, "utf-8"));
+  } catch (error) {
+    throw new Error(
+      `${configPath} is not valid JSON (${(error as Error).message}); fix or remove it, it was not overwritten`,
+    );
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(
+      `${configPath} does not hold a JSON object; fix or remove it, it was not overwritten`,
+    );
+  }
+  return parsed as Record<string, unknown>;
+}
+
+/**
  * Persist only the supplied auto-mode fields without discarding unrelated
  * Leash settings or future config keys.
  */
 export function updateAutoModeConfig(patch: Partial<AutoModeConfig>): void {
   const configPath = getConfigPath();
-  let raw: Record<string, unknown> = {};
-
-  if (existsSync(configPath)) {
-    try {
-      raw = JSON.parse(readFileSync(configPath, "utf-8")) as Record<
-        string,
-        unknown
-      >;
-    } catch {
-      // Preserve the existing load behavior: replace an unreadable config only
-      // when a user explicitly saves an auto-mode setting.
-    }
-  }
+  const raw = readConfigForWrite(configPath);
 
   const permissionGate = (raw.permissionGate ?? {}) as Record<string, unknown>;
   const autoMode = {
@@ -437,18 +447,7 @@ export function updatePromptTimeoutConfig(
   patch: Partial<PromptTimeoutConfig>,
 ): void {
   const configPath = getConfigPath();
-  let raw: Record<string, unknown> = {};
-
-  if (existsSync(configPath)) {
-    try {
-      raw = JSON.parse(readFileSync(configPath, "utf-8")) as Record<
-        string,
-        unknown
-      >;
-    } catch {
-      // Same as auto mode: a settings save replaces an unreadable file.
-    }
-  }
+  const raw = readConfigForWrite(configPath);
 
   raw.promptTimeout = {
     ...((raw.promptTimeout ?? {}) as Record<string, unknown>),

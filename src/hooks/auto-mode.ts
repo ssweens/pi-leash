@@ -296,6 +296,17 @@ async function showAutoModeSettings(
 
   let enabled = isEnabled();
   let model = config.permissionGate.autoMode.model;
+  // A save that fails (an unreadable config file) is reported; the menu stays open.
+  const save = (write: () => void): void => {
+    try {
+      write();
+    } catch (error) {
+      ctx.ui.notify(
+        `Leash setting not saved: ${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      );
+    }
+  };
 
   while (true) {
     const action = await showSettingsMenu(
@@ -308,7 +319,7 @@ async function showAutoModeSettings(
     if (action === "toggle") {
       const next = !enabled;
       if (!setEnabled(next)) continue;
-      updateAutoModeConfig({ enabled: next });
+      save(() => updateAutoModeConfig({ enabled: next }));
       config.permissionGate.autoMode.enabled = next;
       enabled = next;
       continue;
@@ -316,14 +327,14 @@ async function showAutoModeSettings(
     if (action === "toggle-prompt-timeout") {
       const next = !config.promptTimeout.enabled;
       config.promptTimeout.enabled = next;
-      updatePromptTimeoutConfig({ enabled: next });
+      save(() => updatePromptTimeoutConfig({ enabled: next }));
       ctx.ui.notify(`Leash prompt timeout: ${next ? "on" : "off"}.`, "info");
       continue;
     }
     if (action === "cycle-prompt-action") {
       const next = config.promptTimeout.action === "allow" ? "deny" : "allow";
       config.promptTimeout.action = next;
-      updatePromptTimeoutConfig({ action: next });
+      save(() => updatePromptTimeoutConfig({ action: next }));
       ctx.ui.notify(
         `Leash prompt timeout action: ${promptTimeoutActionLabel(next)}.`,
         "info",
@@ -333,7 +344,7 @@ async function showAutoModeSettings(
     if (action === "cycle-prompt-duration") {
       const next = nextPromptTimeoutMs(config.promptTimeout.timeoutMs);
       config.promptTimeout.timeoutMs = next;
-      updatePromptTimeoutConfig({ timeoutMs: next });
+      save(() => updatePromptTimeoutConfig({ timeoutMs: next }));
       ctx.ui.notify(
         `Leash prompt timeout: ${formatPromptTimeout(next)}.`,
         "info",
@@ -345,7 +356,7 @@ async function showAutoModeSettings(
     if (!picked) continue;
     model = picked;
 
-    updateAutoModeConfig({ model });
+    save(() => updateAutoModeConfig({ model }));
     config.permissionGate.autoMode.model = model;
     updateStatus();
     ctx.ui.notify(
