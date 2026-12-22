@@ -219,6 +219,10 @@ export async function executeSubagent(
     }
   });
 
+  const onAbort = () => {
+    aborted = true;
+    void session.abort();
+  };
   if (signal) {
     if (signal.aborted) {
       unsubscribe();
@@ -233,14 +237,7 @@ export async function executeSubagent(
       };
     }
 
-    signal.addEventListener(
-      "abort",
-      () => {
-        session.abort();
-        aborted = true;
-      },
-      { once: true },
-    );
+    signal.addEventListener("abort", onAbort, { once: true });
   }
 
   try {
@@ -257,6 +254,7 @@ export async function executeSubagent(
             : JSON.stringify(err);
     }
   } finally {
+    signal?.removeEventListener("abort", onAbort);
     unsubscribe();
     session.dispose();
   }

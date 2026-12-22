@@ -24,6 +24,7 @@ All notable changes to this project will be documented in this file.
 - Auto-mode fallback now reports the specific timeout, model setup, or credential-redacted provider failure instead of the generic “could not complete safely”.
 
 ### Fixed
+- Escape cancels classifier and explanation requests without approving the tool or falling back to an approval prompt.
 - Subagent error messages now propagate their provider failure details even when Pi's SDK resolves the prompt without throwing. Thrown classifier failures also return to manual approval instead of blocking the tool hook with an exception.
 - `/leash settings` no longer fails with `this.modelRuntime.getAvailableSnapshot is not a function` on Pi 0.8x. Pi's model selector dropped its `settingsManager` constructor argument and now takes `ModelRuntime` in that position; the classifier picker detects which layout the host uses instead of assuming the older one.
 - Subagent sessions (auto-mode classifier, command explainer) now pass Pi 0.8x's `modelRuntime` when available instead of the removed `modelRegistry` option, so they reuse the host session's providers and credentials rather than a freshly constructed runtime.

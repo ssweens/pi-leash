@@ -669,6 +669,7 @@ export function setupAutoMode(
         config.permissionGate.autoMode,
         ctx,
       );
+      const signal = ctx.signal;
       startClassifierAnimation(ctx);
       try {
         const verdict = await classifyAutoModeAction(
@@ -676,6 +677,7 @@ export function setupAutoMode(
           config.permissionGate.autoMode,
           ctx,
         );
+        if (signal?.aborted) return verdict;
         if (!runtime.enabled) return manualVerdict;
         // A sibling request may have failed while this one was pending.
         if (!enabled && verdict.decision === "allow") return manualVerdict;

@@ -376,6 +376,7 @@ export function setupPoliciesHook(
         autoMode?.isEnabled()
       ) {
         const command = String(event.input.command ?? "");
+        const runSignal = ctx.signal;
         const verdict = await autoMode.classify(
           {
             toolName,
@@ -386,6 +387,8 @@ export function setupPoliciesHook(
           },
           ctx,
         );
+        if (runSignal?.aborted)
+          return { block: true, reason: "Permission check canceled." };
         if (!runtime.enabled) return;
         autoMode.recordVerdict(verdict, ctx);
         if (verdict.decision === "allow") continue;

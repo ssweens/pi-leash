@@ -360,10 +360,15 @@ export async function classifyAutoModeAction(
   }
 
   const controller = new AbortController();
+  const runSignal = ctx.signal;
+  const signal = runSignal
+    ? AbortSignal.any([runSignal, controller.signal])
+    : controller.signal;
   const timeoutMs = config.timeout ?? 10000;
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    runSignal?.throwIfAborted();
     const result = await executeSubagent(
       {
         name: "leash-auto-classifier",
@@ -384,9 +389,10 @@ export async function classifyAutoModeAction(
       ].join("\n"),
       ctx,
       undefined,
-      controller.signal,
+      signal,
     );
 
+    runSignal?.throwIfAborted();
     if (result.error || result.aborted || controller.signal.aborted) {
       return {
         decision: "ask",
@@ -407,6 +413,13 @@ export async function classifyAutoModeAction(
       }
     );
   } catch (error) {
+    if (runSignal?.aborted) {
+      return {
+        decision: "deny",
+        reason: "Permission check canceled.",
+        source: "fallback",
+      };
+    }
     return {
       decision: "ask",
       reason: describeAutoModeFailure(

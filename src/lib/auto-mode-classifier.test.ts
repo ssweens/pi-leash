@@ -185,6 +185,47 @@ describe("classifyAutoModeAction", () => {
     });
   });
 
+  it("cancels the classifier with the run and ignores a late allow", async () => {
+    executeSubagentMock.mockReset();
+    const run = new AbortController();
+    let capturedSignal: AbortSignal | undefined;
+    let reply!: (value: { content: string; aborted: boolean }) => void;
+    executeSubagentMock.mockImplementationOnce((_, __, ___, ____, signal) => {
+      capturedSignal = signal;
+      return new Promise((resolve) => {
+        reply = resolve;
+      });
+    });
+    const pending = classifyAutoModeAction(
+      {
+        toolName: "bash",
+        input: {},
+        command: "printf fixture",
+        description: "Test gate",
+        pattern: "fixture",
+      },
+      CONFIG,
+      {
+        model: { provider: "test", id: "classifier" },
+        signal: run.signal,
+        sessionManager: { getBranch: () => [] },
+      } as unknown as ExtensionContext,
+    );
+
+    run.abort();
+    reply({
+      content: '{"decision":"allow","reason":"Late response."}',
+      aborted: false,
+    });
+
+    expect(capturedSignal?.aborted).toBe(true);
+    await expect(pending).resolves.toEqual({
+      decision: "deny",
+      reason: "Permission check canceled.",
+      source: "fallback",
+    });
+  });
+
   it("does not label an early SDK abort as a timeout", async () => {
     executeSubagentMock.mockReset();
     executeSubagentMock.mockResolvedValueOnce({ content: "", aborted: true });
