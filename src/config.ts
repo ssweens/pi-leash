@@ -104,6 +104,11 @@ export interface AutoModeConfig {
   enabled?: boolean;
   /** Classifier model in `provider/model-id` form. Null uses Pi's active model. */
   model?: string | null;
+  /**
+   * Classifier used while `model` is signed out or out of credits, in
+   * `provider/model-id` form. Null uses Pi's active model.
+   */
+  fallbackModel?: string | null;
   /** Classifier deadline in milliseconds. Default: 10000. */
   timeout?: number;
   /** Trusted-environment facts for the classifier. */
@@ -303,6 +308,7 @@ function mergeConfig(userConfig: GuardrailsConfig): ResolvedConfig {
     autoMode: {
       enabled: pg.autoMode?.enabled ?? true,
       model: pg.autoMode?.model?.trim() || null,
+      fallbackModel: pg.autoMode?.fallbackModel?.trim() || null,
       timeout: Math.max(1000, pg.autoMode?.timeout ?? 10000),
       environment: (pg.autoMode?.environment ?? []).filter(
         (rule) => rule.trim().length > 0,
@@ -417,6 +423,25 @@ function readConfigForWrite(configPath: string): Record<string, unknown> {
     );
   }
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * Pick up auto-mode settings another Pi session saved, in place. `enabled` is
+ * not synced: each session turns auto mode on or off for itself. A missing or
+ * unreadable file (e.g. caught mid-write) keeps the settings already loaded.
+ */
+export function syncAutoModeConfig(config: ResolvedConfig): void {
+  let userConfig: GuardrailsConfig;
+  try {
+    userConfig = readConfigForWrite(getConfigPath()) as GuardrailsConfig;
+  } catch {
+    return;
+  }
+  const { enabled } = config.permissionGate.autoMode;
+  config.permissionGate.autoMode = {
+    ...mergeConfig(userConfig).permissionGate.autoMode,
+    enabled,
+  };
 }
 
 /**

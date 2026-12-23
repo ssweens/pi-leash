@@ -203,8 +203,12 @@ export async function executeSubagent(
           error =
             assistantMsg.errorMessage ||
             "Provider returned an error without details";
+        } else if (assistantMsg.stopReason === "aborted") {
+          // Keep an earlier provider error: it says why the retry was pending.
+          aborted = true;
+        } else {
+          error = undefined; // Pi retried the failed turn and it succeeded.
         }
-        if (assistantMsg.stopReason === "aborted") aborted = true;
         const msgUsage = assistantMsg.usage;
         if (msgUsage) {
           usage.inputTokens = (usage.inputTokens ?? 0) + msgUsage.input;

@@ -79,6 +79,7 @@ describe("reason-scoped trust through the Pi tool-call hook", () => {
       autoMode: {
         enabled: false,
         model: null,
+        fallbackModel: null,
         timeout: 10_000,
         environment: [],
         allow: [],

@@ -9,7 +9,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  clearConfigCache,
   getConfigPath,
+  loadConfig,
+  syncAutoModeConfig,
   updateAutoModeConfig,
   updatePromptTimeoutConfig,
 } from "./config";
@@ -63,5 +66,28 @@ describe("scoped config saves", () => {
       );
       expect(readFileSync(getConfigPath(), "utf-8")).toBe(text);
     }
+  });
+});
+
+describe("syncAutoModeConfig", () => {
+  it("applies models another session saved but leaves this session's on/off alone", () => {
+    clearConfigCache();
+    const config = loadConfig();
+    config.permissionGate.autoMode.enabled = false;
+    updateAutoModeConfig({
+      enabled: true,
+      model: "lan/decider",
+      fallbackModel: "plan/haiku",
+    });
+    syncAutoModeConfig(config);
+    expect(config.permissionGate.autoMode).toMatchObject({
+      enabled: false,
+      model: "lan/decider",
+      fallbackModel: "plan/haiku",
+    });
+
+    writeFileSync(getConfigPath(), '{"permissionGate": ');
+    syncAutoModeConfig(config);
+    expect(config.permissionGate.autoMode.model).toBe("lan/decider");
   });
 });

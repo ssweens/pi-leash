@@ -7,10 +7,12 @@ import type { AutoModeVerdict } from "../lib/auto-mode-classifier";
 import { setupAutoMode } from "./auto-mode";
 
 const {
+  syncAutoModeConfigMock,
   updateAutoModeConfigMock,
   updatePromptTimeoutConfigMock,
   classifyAutoModeActionMock,
 } = vi.hoisted(() => ({
+  syncAutoModeConfigMock: vi.fn(),
   updateAutoModeConfigMock: vi.fn(),
   updatePromptTimeoutConfigMock: vi.fn(),
   classifyAutoModeActionMock: vi.fn(),
@@ -18,6 +20,7 @@ const {
 
 vi.mock("../config", async (importOriginal) => ({
   ...(await importOriginal<typeof ConfigModule>()),
+  syncAutoModeConfig: syncAutoModeConfigMock,
   updateAutoModeConfig: updateAutoModeConfigMock,
   updatePromptTimeoutConfig: updatePromptTimeoutConfigMock,
 }));
@@ -46,6 +49,7 @@ const config: ResolvedConfig = {
     autoMode: {
       enabled: false,
       model: null,
+      fallbackModel: null,
       timeout: 10000,
       environment: [],
       allow: [],
@@ -227,6 +231,41 @@ describe("Leash classifier failure fallback", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("Leash classifier outages", () => {
+  it("names the model that takes over, and warns once when none can", async () => {
+    classifyAutoModeActionMock.mockReset();
+    const { controller, ctx, handlers } = autoModeHarness();
+    const outage = {
+      model: "plan/haiku",
+      kind: "credits",
+      detail: "The usage limit has been reached",
+    };
+    classifyAutoModeActionMock.mockImplementationOnce(async (...args) => {
+      args[4].attempt("plan/haiku");
+      args[4].outage(outage, "test/classifier");
+      args[4].attempt("test/classifier");
+      return { decision: "allow", source: "classifier", reason: "Fine." };
+    });
+    await controller.classify(action, ctx as never);
+    expect(ctx.ui.notify).toHaveBeenCalledExactlyOnceWith(
+      "Leash auto: plan/haiku is out of credits (The usage limit has been reached). Using test/classifier; retrying in 5m or on /leash auto.",
+      "warning",
+    );
+
+    ctx.ui.notify.mockClear();
+    classifyAutoModeActionMock.mockImplementationOnce(async (...args) => {
+      args[4].outage({ ...outage, kind: "auth", detail: "401" }, undefined);
+      return { decision: "ask", source: "fallback", reason: "401" };
+    });
+    await controller.classify(action, ctx as never);
+    expect(ctx.ui.notify).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("plan/haiku needs sign-in (401)"),
+      "warning",
+    );
+    await handlers.get("session_shutdown")?.({}, ctx as never);
   });
 });
 
@@ -564,6 +603,9 @@ describe("Leash auto-mode controls", () => {
         },
         refresh() {},
         getError: () => undefined,
+        getAvailableOfType: async () => [
+          { provider: "lan", id: "decider", name: "Decider" },
+        ],
         getAvailable: () => [
           { provider: "test", id: "active", name: "Active" },
         ],
@@ -607,7 +649,16 @@ describe("Leash auto-mode controls", () => {
             if (customCall === 2) {
               queueMicrotask(() => component.handleInput("\r"));
             }
-            if (customCall === 3) component.handleInput("\x1b");
+            if (customCall === 3) {
+              component.handleInput("\x1b[B");
+              component.handleInput("\x1b[B");
+              component.handleInput("\r");
+            }
+            if (customCall === 4) {
+              for (const key of "decider") component.handleInput(key);
+              component.handleInput("\r");
+            }
+            if (customCall === 5) component.handleInput("\x1b");
             customCall += 1;
           });
         },
@@ -627,6 +678,9 @@ describe("Leash auto-mode controls", () => {
     expect(updateAutoModeConfigMock).toHaveBeenNthCalledWith(2, {
       model: "test/active",
     });
+    expect(updateAutoModeConfigMock).toHaveBeenNthCalledWith(3, {
+      fallbackModel: "lan/decider",
+    });
     expect(statuses.get("leash-auto")).toContain("leash auto");
   });
 
@@ -639,9 +693,9 @@ describe("Leash auto-mode controls", () => {
     >();
     const rendered: string[] = [];
     const steps = [
-      ["\x1b[B", "\x1b[B", "\r"],
       ["\x1b[B", "\x1b[B", "\x1b[B", "\r"],
       ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
+      ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
       ["\x1b"],
     ];
     let customCall = 0;
@@ -730,8 +784,8 @@ describe("Leash auto-mode controls", () => {
       { handler(args: string, ctx: unknown): Promise<void> }
     >();
     const steps = [
-      ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
-      ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
+      ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
+      ["\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", "\r"],
       ["\x1b"],
     ];
     let customCall = 0;

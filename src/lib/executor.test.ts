@@ -81,4 +81,42 @@ describe("subagent terminal failures", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
     expect(dispose).toHaveBeenCalledOnce();
   });
+
+  it("drops a provider error once Pi's retry succeeds, and keeps it when the retry is aborted", async () => {
+    for (const [last, error] of [
+      ["stop", undefined],
+      ["aborted", "503 overloaded"],
+    ]) {
+      let listener!: (event: unknown) => void;
+      createAgentSessionMock.mockResolvedValueOnce({
+        session: {
+          subscribe(handler: (event: unknown) => void) {
+            listener = handler;
+            return () => {};
+          },
+          prompt: async () => {
+            for (const message of [
+              { stopReason: "error", errorMessage: "503 overloaded" },
+              { stopReason: last },
+            ])
+              listener({
+                type: "turn_end",
+                message: { role: "assistant", ...message },
+              });
+          },
+          dispose() {},
+        },
+      });
+      const result = await executeSubagent(
+        {
+          name: "classifier",
+          model: { provider: "test", id: "classifier" } as never,
+          systemPrompt: "Classify.",
+        },
+        "Proposed action.",
+        { cwd: "/tmp", modelRegistry: {} } as unknown as ExtensionContext,
+      );
+      expect(result.error).toBe(error);
+    }
+  });
 });

@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 ### Added
+- Auto mode can use a decision model (Pi's `classifier` model type) as its classifier. `/leash settings` lists them next to chat models.
+- `permissionGate.autoMode.fallbackModel` (default: the current Pi model) takes over while the classifier is signed out or out of credits. Leash names the problem and retries the failed model after five minutes or on `/leash auto`.
+- Auto-mode model, fallback, timeout, and policy changes now apply to every running session. Each session keeps its own on/off state.
 - Runtime `/leash on` and `/leash off` controls for all Leash guards, plus `/leash status` reporting runtime and auto-mode state.
 - `leash:prompt` lifecycle events for interactive permission and sudo-auth prompts, enabling host integrations to report blocked status.
 - `/leash settings` edits prompt timeout: on/off, auto-deny or auto-allow once, and a deadline from 15s through 120m (15s, 30s, 1m, 5m, 15m, 30m, 60m, 120m). Changes apply immediately and persist in `pi-leash.json`.
@@ -18,12 +21,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 - `/leash on` and `/leash off` now control all Leash guards at runtime; `/leash auto` and `/leash manual` control classifier mode.
-- The first auto-mode classifier failure now switches to manual approval and saves that mode for resumed and new sessions. `/leash auto` retries in the current session; `/leash settings` saves auto mode for new sessions. Normal classifier `ask` verdicts do not disable auto mode.
+- An auto-mode classifier failure asks for manual approval of that action and leaves auto mode on.
 - Pending auto-mode checks show the classifier model, elapsed time, and timeout in the footer, with a warning after five seconds or half the timeout.
 - `sudo` is now an explicit-intent auto-mode soft gate rather than a hard deny. An auto approval skips only generic dangerous-command confirmation; Leash's dedicated sudo password flow still runs.
 - Auto-mode fallback now reports the specific timeout, model setup, or credential-redacted provider failure instead of the generic “could not complete safely”.
 
 ### Fixed
+- A classifier request that Pi retried successfully is no longer reported as failed. A timeout during a retry now includes the provider error that caused it.
 - Escape cancels classifier and explanation requests without approving the tool or falling back to an approval prompt.
 - Subagent error messages now propagate their provider failure details even when Pi's SDK resolves the prompt without throwing. Thrown classifier failures also return to manual approval instead of blocking the tool hook with an exception.
 - `/leash settings` no longer fails with `this.modelRuntime.getAvailableSnapshot is not a function` on Pi 0.8x. Pi's model selector dropped its `settingsManager` constructor argument and now takes `ModelRuntime` in that position; the classifier picker detects which layout the host uses instead of assuming the older one.

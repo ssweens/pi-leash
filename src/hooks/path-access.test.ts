@@ -19,6 +19,7 @@ const config: ResolvedConfig = {
     autoMode: {
       enabled: false,
       model: null,
+      fallbackModel: null,
       timeout: 10_000,
       environment: [],
       allow: [],

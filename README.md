@@ -117,6 +117,7 @@ Create this file to customize settings. All fields are optional — sensible def
     "autoMode": {
       "enabled": false,
       "model": null,
+      "fallbackModel": null,
       "timeout": 10000,
       "environment": [],
       "allow": [],
@@ -224,14 +225,23 @@ Enable it per session with either:
 - `/leash manual` — disable auto mode
 - `/leash toggle` — toggle auto mode
 
-`/leash settings` opens Pi's built-in `/model` selector. Its search, filtering, scopes, keybindings, refresh behavior, and rendering are identical to `/model`. Changes apply to the active session immediately and persist in `~/.pi/agent/settings/pi-leash.json`:
+`/leash settings` picks models with Pi's built-in `/model` selector, which here also lists the available decision models. Changes apply to the active session immediately and persist in `~/.pi/agent/settings/pi-leash.json`:
 
 - `permissionGate.autoMode.enabled` — changes auto mode now and establishes the next session's initial state
 - `permissionGate.autoMode.model` — classifier `provider/model-id`; `null` follows Pi's active session model and remains the default until a classifier model is selected
+- `permissionGate.autoMode.fallbackModel` — used while `model` is signed out or out of credits; `null` uses Pi's active session model
+
+These settings are global. Every running session rereads the file before each check, so a model, fallback, timeout, or policy change in one session (or in an editor) applies to all of them. `enabled` is the exception: running sessions keep their own on/off state.
+
+#### Decision models
+
+The classifier can be a chat model or a decision model (Pi's `classifier` model type), such as `local-llm/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4`. A decision model receives the same instructions, policy, and evidence as a chat model, and answers with probabilities for `allow`, `ask`, and `deny`. Leash follows the top choice, but asks you when `allow` is below 60% or `deny` is below 50%. Decision models give no written reason, so Leash shows the probabilities. If a provider lists one ID as both a chat and a decision model, Leash uses the chat model.
 
 The classifier receives the proposed action, direct user requests, and prior agent Bash **source** from the current session. It never receives tool output as safety evidence. It must return `allow`, `ask`, or `deny`.
 
-On the first timeout, unavailable model, provider failure, or invalid response, Leash warns with the classifier model and credential-redacted cause, then switches to manual approval for the current action and later dangerous actions. It saves manual mode in the session and configuration, so subsequent actions and new sessions do not repeatedly wait for a failing classifier. Run `/leash auto` to retry auto mode in this session, or enable it in `/leash settings` to save it for new sessions. A normal classifier `ask` verdict prompts once without disabling auto mode. If Leash cannot save the configuration, it warns; the current session still remains manual.
+When the classifier's sign-in has expired or its credits or usage limit have run out, Leash says so once, uses the fallback model, and skips the failed model for five minutes. `/leash auto` retries it immediately. If the fallback is out too, Leash asks for manual approval. Leash recognizes these failures from the provider's error text.
+
+On any other failure (timeout, unknown model, provider error, or invalid response), Leash warns with the classifier model and credential-redacted cause and asks for manual approval of that action. Auto mode stays on, and the next action tries the classifier again.
 
 While a check is pending, the `⏵` markers rotate theme colors and a separate footer status shows the classifier model, elapsed seconds, and timeout. After five seconds (or half the timeout, if shorter), Leash warns once that tool execution is waiting for the classifier. Pending feedback clears when the check finishes. Successful checks briefly show `⏵⏵ leash allow|ask|deny [source] · reason`. `/leash status` reports session counts and the last verdict, including verdicts restored after reload or resume.
 

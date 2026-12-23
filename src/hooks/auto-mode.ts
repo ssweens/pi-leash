@@ -6,18 +6,22 @@ import {
 import { Key, matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import {
   type ResolvedConfig,
+  syncAutoModeConfig,
   updateAutoModeConfig,
   updatePromptTimeoutConfig,
 } from "../config";
 import {
+  AUTO_MODE_OUTAGE_RETRY_MS,
   AUTO_MODE_USER_DECISION_ENTRY_TYPE,
   type AutoModeAction,
+  type AutoModeOutage,
+  type AutoModeOutages,
   type AutoModeUserDecision,
   type AutoModeVerdict,
   classifyAutoModeAction,
   getAutoModeModelLabel,
 } from "../lib/auto-mode-classifier";
-import { getModelRuntime } from "../lib/model-resolver";
+import { getModelRuntime, type ModelRuntimeLike } from "../lib/model-resolver";
 import type { ResolvedPromptTimeout } from "../prompt-timeout";
 import type { LeashRuntimeState } from "./runtime";
 
@@ -33,6 +37,7 @@ const AUTO_BUSY_COLORS = ["accent", "warning", "success"] as const;
 type SettingsAction =
   | "toggle"
   | "select-model"
+  | "select-fallback-model"
   | "toggle-prompt-timeout"
   | "cycle-prompt-action"
   | "cycle-prompt-duration"
@@ -136,12 +141,52 @@ function configuredClassifierModel(
   if (separator <= 0 || separator === configured.length - 1) {
     return ctx.model;
   }
+  const provider = configured.slice(0, separator);
+  const id = configured.slice(separator + 1);
   return (
-    ctx.modelRegistry.find(
-      configured.slice(0, separator),
-      configured.slice(separator + 1),
-    ) ?? ctx.model
+    ctx.modelRegistry.find(provider, id) ??
+    ctx.modelRegistry.findOfType("classifier", provider, id) ??
+    ctx.model
   );
+}
+
+/**
+ * Pi's selector lists only chat models. Give it a runtime that also lists the
+ * available decision models. An ID that is also a chat model stays a chat model.
+ */
+async function withDecisionModels(
+  ctx: ExtensionContext,
+  runtime: ModelRuntimeLike,
+): Promise<ModelRuntimeLike> {
+  const decisionModels = (
+    await ctx.modelRegistry.getAvailableOfType("classifier")
+  )
+    .filter((model) => !ctx.modelRegistry.find(model.provider, model.id))
+    .map((model) => ({ ...model, name: `${model.name} · decision model` }));
+
+  return new Proxy(runtime, {
+    get(target, property) {
+      if (property === "getAvailableSnapshot") {
+        return () => [
+          ...(target.getAvailableSnapshot() as readonly unknown[]),
+          ...decisionModels,
+        ];
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+function describeOutage(
+  { model, kind, detail }: AutoModeOutage,
+  next: string | undefined,
+): string {
+  const problem = kind === "auth" ? "needs sign-in" : "is out of credits";
+  const action = next
+    ? `Using ${next}; retrying in ${AUTO_MODE_OUTAGE_RETRY_MS / 60_000}m or on /leash auto.`
+    : "No other classifier can take over, so this action needs manual approval. Change models in /leash settings.";
+  return `Leash auto: ${model} ${problem} (${detail}). ${action}`;
 }
 
 /**
@@ -163,7 +208,8 @@ async function pickClassifierModel(
   ctx: ExtensionContext,
   current: string | null,
 ): Promise<string | undefined> {
-  const runtime = getModelRuntime(ctx);
+  const hostRuntime = getModelRuntime(ctx);
+  const runtime = hostRuntime && (await withDecisionModels(ctx, hostRuntime));
   const scopedModels =
     (ctx as ExtensionContext & { scopedModels?: readonly unknown[] })
       .scopedModels ?? [];
@@ -208,7 +254,7 @@ async function pickClassifierModel(
 async function showSettingsMenu(
   ctx: ExtensionContext,
   enabled: boolean,
-  model: string | null,
+  { model, fallbackModel }: ResolvedConfig["permissionGate"]["autoMode"],
   promptTimeout: ResolvedPromptTimeout,
 ): Promise<SettingsAction> {
   return (
@@ -222,6 +268,10 @@ async function showSettingsMenu(
           {
             label: `Classifier model: ${model ?? "current Pi model"}`,
             action: "select-model",
+          },
+          {
+            label: `If signed out or out of credits: ${fallbackModel ?? "current Pi model"}`,
+            action: "select-fallback-model",
           },
           {
             label: `Prompt timeout: ${promptTimeout.enabled ? "on" : "off"}`,
@@ -295,7 +345,6 @@ async function showAutoModeSettings(
   }
 
   let enabled = isEnabled();
-  let model = config.permissionGate.autoMode.model;
   // A save that fails (an unreadable config file) is reported; the menu stays open.
   const save = (write: () => void): void => {
     try {
@@ -309,10 +358,11 @@ async function showAutoModeSettings(
   };
 
   while (true) {
+    syncAutoModeConfig(config);
     const action = await showSettingsMenu(
       ctx,
       enabled,
-      model,
+      config.permissionGate.autoMode,
       config.promptTimeout,
     );
     if (action === "close") return;
@@ -352,15 +402,18 @@ async function showAutoModeSettings(
       continue;
     }
 
-    const picked = await pickClassifierModel(ctx, model);
+    const key = action === "select-model" ? "model" : "fallbackModel";
+    const picked = await pickClassifierModel(
+      ctx,
+      config.permissionGate.autoMode[key],
+    );
     if (!picked) continue;
-    model = picked;
 
-    save(() => updateAutoModeConfig({ model }));
-    config.permissionGate.autoMode.model = model;
+    save(() => updateAutoModeConfig({ [key]: picked }));
+    config.permissionGate.autoMode[key] = picked;
     updateStatus();
     ctx.ui.notify(
-      `Leash classifier model: ${model ?? "current Pi model"}.`,
+      `Leash ${key === "model" ? "classifier" : "fallback"} model: ${picked}.`,
       "info",
     );
   }
@@ -381,6 +434,7 @@ export function setupAutoMode(
   let classifierModelLabel = "";
   let classifierTimeoutMs = 10_000;
   let classifierWarned = false;
+  const outages: AutoModeOutages = new Map();
 
   const clearVerdictStatus = (ctx: ExtensionContext) => {
     if (verdictTimer) clearTimeout(verdictTimer);
@@ -543,6 +597,7 @@ export function setupAutoMode(
       return false;
     }
     enabled = next;
+    if (next) outages.clear();
     pi.appendEntry(SESSION_ENTRY_TYPE, { enabled });
     updateStatus(ctx);
     if (notify) {
@@ -612,8 +667,9 @@ export function setupAutoMode(
         return;
       }
       if (command === "" || command === "status") {
+        syncAutoModeConfig(config);
         ctx.ui.notify(
-          `Pi Leash: ${runtime.enabled ? "on" : "off"}; auto mode: ${enabled ? "on" : "off"}; classifier: ${getAutoModeModelLabel(config.permissionGate.autoMode, ctx)}.\nPrompt timeout: ${config.promptTimeout.enabled ? "on" : "off"}, ${promptTimeoutActionLabel(config.promptTimeout.action)} after ${formatPromptTimeout(config.promptTimeout.timeoutMs)}.\n${formatAuditStatus(audit)}\n/leash on|off controls all Leash hooks for this runtime. /leash auto|manual and Ctrl+Alt+L control classifier mode.`,
+          `Pi Leash: ${runtime.enabled ? "on" : "off"}; auto mode: ${enabled ? "on" : "off"}; classifier: ${getAutoModeModelLabel(config.permissionGate.autoMode, ctx)}; fallback: ${getAutoModeModelLabel({ model: config.permissionGate.autoMode.fallbackModel }, ctx)}.\nPrompt timeout: ${config.promptTimeout.enabled ? "on" : "off"}, ${promptTimeoutActionLabel(config.promptTimeout.action)} after ${formatPromptTimeout(config.promptTimeout.timeoutMs)}.\n${formatAuditStatus(audit)}\n/leash on|off controls all Leash hooks for this runtime. /leash auto|manual and Ctrl+Alt+L control classifier mode.`,
           "info",
         );
         return;
@@ -665,10 +721,9 @@ export function setupAutoMode(
         source: "fallback",
       };
       if (!enabled) return manualVerdict;
-      const modelLabel = getAutoModeModelLabel(
-        config.permissionGate.autoMode,
-        ctx,
-      );
+      syncAutoModeConfig(config);
+      let modelLabel = "";
+      let outageReported = false;
       const signal = ctx.signal;
       startClassifierAnimation(ctx);
       try {
@@ -676,12 +731,25 @@ export function setupAutoMode(
           action,
           config.permissionGate.autoMode,
           ctx,
+          outages,
+          {
+            attempt(model) {
+              modelLabel = model;
+              classifierModelLabel = model;
+              classifierStartedAt = Date.now();
+              renderAutoStatus(ctx);
+            },
+            outage(outage, next) {
+              outageReported = !next;
+              ctx.ui.notify(describeOutage(outage, next), "warning");
+            },
+          },
         );
         if (signal?.aborted) return verdict;
         if (!runtime.enabled) return manualVerdict;
         // A sibling request may have failed while this one was pending.
         if (!enabled && verdict.decision === "allow") return manualVerdict;
-        if (verdict.source === "fallback" && enabled) {
+        if (verdict.source === "fallback" && enabled && !outageReported) {
           ctx.ui.notify(
             `Leash auto (${modelLabel}): ${verdict.reason} Falling back to manual approval for this action.`,
             "warning",

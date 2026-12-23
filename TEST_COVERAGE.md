@@ -19,9 +19,9 @@
 ## Auto-mode failures and feedback
 
 - `src/hooks/auto-mode.test.ts` verifies pending footer feedback, one slow-response warning, short timeout warnings, and cleared timers/status after completion.
-- The controller tests verify that each fallback cause disables auto mode, saves manual mode, restores it on session resume, skips later classifier calls, and allows explicit re-enabling. Ordinary `allow`, `ask`, and `deny` verdicts leave auto mode enabled.
-- Controller tests also cover failed configuration writes and late approvals from concurrent requests after another check fails.
-- `src/lib/auto-mode-classifier.test.ts` verifies sanitized returned and thrown provider failures, configured timeout reporting, and rejection of a verdict returned after the deadline.
+- The controller tests verify that a classifier failure asks for that action only, leaves auto mode on, and does not write configuration; that outage notices name the failed model and its replacement; and that `/leash settings` saves chat and decision models.
+- `src/config.test.ts` verifies that a session picks up auto-mode models saved elsewhere, keeps its own on/off state, and ignores an unreadable file.
+- `src/lib/auto-mode-classifier.test.ts` verifies sanitized returned and thrown provider failures, configured timeout reporting, rejection of a verdict returned after the deadline, decision-model answers, sign-in and credit error detection, and fallback, retry, and recovery.
 - `src/lib/executor.test.ts` verifies propagation of error and abort messages when the SDK resolves the prompt without throwing, plus unchanged successful completion and resource disposal.
 
 ## Validation
